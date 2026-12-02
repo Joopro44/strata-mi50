@@ -89,6 +89,7 @@ struct LoopAdapter {
                                    ///< LoRAs on the block outputs (scale 0.25), coda LoRA delta * (after </think> ? cd_omega[l] : 1)
     std::string coda_sel = "universal";  ///< "universal" | "compact" (coda_lora.<sel>.*)
     std::vector<float> coda_cd;    ///< meta.cd_omega, one per coda layer (host copy)
+    uint64_t weights_fingerprint = 0;  ///< loaded tensor header, data and optional sidecar
 
     bool loaded() const { return is_loaded && num_passes >= 2; }
     int core_len() const { return core_end - core_start; }

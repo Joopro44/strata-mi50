@@ -1,5 +1,6 @@
 // src/kernels/cuda/loop_adapter.cu - Looped Qwen3.8-Flash-Next (qwen4_exp) safetensors loader & CUDA kernels.
 #include "strata/kernels/loop_adapter.hpp"
+#include "strata/core/pinned.hpp"
 #include "strata/kernels/bf16_bits.hpp"
 #include "strata/kernels/f16_bits.hpp"
 
@@ -144,7 +145,7 @@ bool parse_json(const std::string& text, JsonVal& root) {
 }
 
 bool load_safetensors_cpu(const std::string& path, std::map<std::string, HostTensor>& out, std::string& err,
-                          std::map<std::string, std::string>* meta = nullptr) {
+                          std::map<std::string, std::string>* meta = nullptr, uint64_t* fingerprint = nullptr) {
     std::ifstream f(path, std::ios::binary);
     if (!f) { err = "loop_adapter: cannot open " + path; return false; }
     uint64_t hdr_len = 0;
@@ -161,6 +162,7 @@ bool load_safetensors_cpu(const std::string& path, std::map<std::string, HostTen
         err = "loop_adapter: failed to parse safetensors JSON header in " + path;
         return false;
     }
+    if (fingerprint) *fingerprint = strata::core::fnv1a64(reinterpret_cast<const uint8_t*>(hdr.data()), hdr.size(), *fingerprint);
     const uint64_t data_base = 8ull + hdr_len;
     std::vector<uint8_t> raw;
     for (const auto& [name, val] : root.obj) {
@@ -196,6 +198,7 @@ bool load_safetensors_cpu(const std::string& path, std::map<std::string, HostTen
         f.read(reinterpret_cast<char*>(raw.data()), (std::streamsize) nbytes);
         if (!f) { err = "loop_adapter: truncated tensor data for " + name; return false; }
 
+        if (fingerprint) *fingerprint = strata::core::fnv1a64(raw.data(), raw.size(), *fingerprint);
         ht.data.resize((size_t) nelem);
         if (dtype == "F32") {
             if (nbytes != nelem * 4) { err = "loop_adapter: F32 byte size mismatch for " + name; return false; }
@@ -1130,6 +1133,7 @@ bool loop_adapter_load(const std::string& safetensors_path, int num_passes, floa
     cfg.hc = hc;
     cfg.hc_dim = n_embd * hc;
     cfg.ckpt_path = safetensors_path;
+    cfg.weights_fingerprint = strata::core::fnv1a64(nullptr, 0);
     bool per_pass_cond = true;
 
     // Try sidecar JSON (<stem>.json) for core_start, core_end, coda_lora_layers, lora_alpha, t_max, mode.
@@ -1140,23 +1144,27 @@ bool loop_adapter_load(const std::string& safetensors_path, int num_passes, floa
         std::ifstream jf(jpath);
         if (jf) {
             std::string jtxt((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
+            cfg.weights_fingerprint = strata::core::fnv1a64(
+                reinterpret_cast<const uint8_t*>(jtxt.data()), jtxt.size(), cfg.weights_fingerprint);
             JsonVal jroot;
             if (parse_json(jtxt, jroot) && jroot.type == JsonVal::kObj) {
+                const auto nested = jroot.obj.find("loop_config");
+                const auto& fields = nested == jroot.obj.end() ? jroot.obj : nested->second.obj;
                 auto get_int = [&](const char* k, int& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kNum) dst = (int) it->second.num;
+                    auto it = fields.find(k);
+                    if (it != fields.end() && it->second.type == JsonVal::kNum) dst = (int) it->second.num;
                 };
                 auto get_flt = [&](const char* k, float& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kNum) dst = (float) it->second.num;
+                    auto it = fields.find(k);
+                    if (it != fields.end() && it->second.type == JsonVal::kNum) dst = (float) it->second.num;
                 };
                 auto get_bool = [&](const char* k, bool& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kBool) dst = it->second.b;
+                    auto it = fields.find(k);
+                    if (it != fields.end() && it->second.type == JsonVal::kBool) dst = it->second.b;
                 };
                 auto get_str = [&](const char* k, std::string& dst) {
-                    auto it = jroot.obj.find(k);
-                    if (it != jroot.obj.end() && it->second.type == JsonVal::kStr) dst = it->second.str;
+                    auto it = fields.find(k);
+                    if (it != fields.end() && it->second.type == JsonVal::kStr) dst = it->second.str;
                 };
                 get_int("core_start", cfg.core_start);
                 get_int("core_end", cfg.core_end);
@@ -1171,7 +1179,7 @@ bool loop_adapter_load(const std::string& safetensors_path, int num_passes, floa
 
     std::map<std::string, HostTensor> tensors;
     std::map<std::string, std::string> meta;
-    if (!load_safetensors_cpu(safetensors_path, tensors, err, &meta)) return false;
+    if (!load_safetensors_cpu(safetensors_path, tensors, err, &meta, &cfg.weights_fingerprint)) return false;
 
     // The owner's Qwen4-35B-A3B-Loop.safetensors: metadata format = strata_dual_coda_loop_v1.
     if (meta.count("format") != 0 && meta["format"] == "strata_dual_coda_loop_v1") {

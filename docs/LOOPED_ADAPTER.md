@@ -4,6 +4,20 @@ Opt-in support for running **Looped `Qwen3.8-Flash-Next` (125B-A6B MoE + 51.2B P
 
 When `--loop-adapter` is omitted, Strata runs the stock 48-layer forward path.
 
+## AMD Strix Halo build
+
+LeoStehlik's `tiercel/flash-next-loop-hip` branch adds gfx1151 HIP support on Strata
+v0.2.23 with the two conversation-cache patches from PRs 7382 and 7346. With this
+build, a disk checkpoint is bound to the adapter contents, pass count and
+LoopCD weight. Use a separate spill directory when trying a different model
+identity. A baseline run omits all loop options. A two-pass run adds
+`--loop-adapter /path/to/ckpt_final.safetensors --loop-passes 2` and uses the
+matching `ckpt_final.json` in the same directory.
+
+The [Halo experiment](https://github.com/LeoStehlik/qwen3.8-strix-halo/tree/main/experiments/strata-flash-next-loop)
+contains the build recipe, exact runtime and weights, comparison driver and
+measured results on one Radeon 8060S.
+
 ## CLI Options
 
 - `--loop-adapter FILE`: path to the Looped adapter `.safetensors` checkpoint (reads optional sibling `.json` metadata for `core_start`, `core_end`, `coda_lora_layers`, `lora_alpha`, `t_max`, `mode`).
