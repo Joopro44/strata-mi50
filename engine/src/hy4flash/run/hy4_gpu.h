@@ -400,6 +400,15 @@ __device__ __forceinline__ const void* shfl_ptr(const void* p, int src) {
 #define __shfl_down(v, d, ...) __shfl_down(v, d, HY4_SHFL_W(v, d, ##__VA_ARGS__))
 #endif
 
+// HY4_CDNA_FAMILY: wave64 data-center GPUs (gfx906 gfx908 gfx90a). The STRATA_HIP_GFX906
+// compile definition (a CMake define on the whole TU) covers the host pass, where no
+// __gfxN__ macro is defined.
+#if defined(__gfx906__) || defined(__gfx908__) || defined(__gfx90a__) || (defined(STRATA_HIP_GFX906) && STRATA_HIP_GFX906)
+#define HY4_CDNA_FAMILY 1
+#else
+#define HY4_CDNA_FAMILY 0
+#endif
+
 #if defined(_WIN32)
 #include <cstdlib>
 namespace hy4 {
