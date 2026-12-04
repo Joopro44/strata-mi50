@@ -566,6 +566,71 @@ __global__ void __launch_bounds__(32) k_router_topk_w32(const float* __restrict_
     }
 }
 
+// ---- wave64 twin of k_router_topk_w32: one 64-thread block handles TWO tokens, one per 32-lane half-wave.
+// Every shuffle runs through the engine's logical width-32 contract (hy4_gpu.h on CDNA; native warp32 on
+// RDNA/CUDA), so the halves are fully independent and each token's result is bit-identical to
+// k_router_topk_w32. On gfx906/908/90a a 32-thread block leaves the upper half of the wavefront idle.
+__global__ void __launch_bounds__(64) k_router_topk_w64(const float* __restrict__ logits, const float* __restrict__ bias, int32_t* __restrict__ idx, float* __restrict__ w, int K, float scale, int T,
+                                                        const uint4* __restrict__ ex_layer = nullptr, uint4* __restrict__ rec = nullptr) {
+    const int half = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int token = blockIdx.x * 2 + half;
+    const float* lg = logits + (size_t)(token < T ? token : 0) * 512;  // the idle half computes token 0 and drops it
+    float p[16], v[16];
+#pragma unroll
+    for (int j = 0; j < 16; ++j) {
+        const int e = lane + 32 * j;
+        p[j] = sigmoidf_(lg[e]);
+        v[j] = p[j] + bias[e];
+    }
+    int chosen[16];
+    float cp[16];
+    for (int k = 0; k < K; ++k) {
+        float bv = -3.0e38f;
+        int bi = 0x7fffffff;
+#pragma unroll
+        for (int j = 0; j < 16; ++j) {
+            const int e = lane + 32 * j;
+            if (v[j] > bv || (v[j] == bv && e < bi)) { bv = v[j]; bi = e; }
+        }
+#pragma unroll
+        for (int o = 16; o > 0; o >>= 1) {
+            const float ov = __shfl_xor(bv, o);
+            const int oi = __shfl_xor(bi, o);
+            if (ov > bv || (ov == bv && oi < bi)) { bv = ov; bi = oi; }
+        }
+        if ((unsigned)bi >= 512u) bi = 0;
+        const int win_lane = bi & 31, win_j = bi >> 5;
+        float wp = 0.f;
+        if (lane == win_lane) {
+#pragma unroll
+            for (int j = 0; j < 16; ++j)
+                if (j == win_j) { wp = p[j]; v[j] = -3.0e38f; }
+        }
+        wp = __shfl(wp, win_lane);  // width-32 contract: srcLane 0..31 addresses this half's lanes
+        chosen[k] = bi;
+        cp[k] = wp;
+    }
+    if (lane == 0 && token < T) {
+        float sum = 0.f;
+        for (int k = 0; k < K; ++k) sum += cp[k];
+        for (int k = 0; k < K; ++k) {
+            idx[(size_t)token * K + k] = chosen[k];
+            w[(size_t)token * K + k] = cp[k] / (sum + 1e-20f) * scale;
+            if (rec) rec[k] = ex_layer[chosen[k]];  // rec is only used with T == 1 (route_now), where half 1 is inactive
+        }
+    }
+}
+
+// one router_topk launch for all arches: the wave64 (CDNA) build picks the two-token w64 kernel
+inline void router_topk_launch(hipStream_t st, const float* logits, const float* bias, int32_t* idx, float* w, int T, float scale,
+                               const uint4* ex_layer, uint4* rec) {
+#if HY4_CDNA_FAMILY
+    hipLaunchKernelGGL(k_router_topk_w64, dim3((T + 1) >> 1), dim3(64), 0, st, logits, bias, idx, w, 16, scale, T, ex_layer, rec);
+#else
+    hipLaunchKernelGGL(k_router_topk_w32, dim3(T), dim3(32), 0, st, logits, bias, idx, w, 16, scale, ex_layer, rec);
+#endif
+}
+
 // ---- argmax over logits [V] (one row) -> token id; 1 block of 1024
 __global__ void k_argmax(const float* __restrict__ logits, int V, int32_t* __restrict__ out) {
     __shared__ float sv[32];
