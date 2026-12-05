@@ -9,6 +9,8 @@
 // Per CTA: one (v head, 32-column slice) of the state, all chunks in order (the state slice lives in
 // registers - the chunk-serial scan of the reference's fwd kernel).  The per-chunk 64x64 matrices A and P are
 // computed once per (chunk, head) by the kkt kernel and read by the four column slices.
+#include <cuda_runtime.h>   // gfx906: hipcc, unlike nvcc, has no implicit runtime pre-include for .cu
+#include <cuda_fp16.h>      // __half: nvcc pre-defines it, hipcc takes it from the compat shim
 #include "strata/prefill/gdn_chunk.hpp"
 #include "strata/kernels/gdn_pairing.hpp"
 
