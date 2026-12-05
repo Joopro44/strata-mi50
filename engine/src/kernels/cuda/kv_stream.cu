@@ -1,4 +1,5 @@
 // src/kernels/cuda/kv_stream.cu - see include/strata/kernels/kv_stream.hpp.
+#include <cuda_runtime.h>   // gfx906: hipcc, unlike nvcc, has no implicit runtime pre-include for .cu
 #include "strata/kernels/kv_stream.hpp"
 #include "strata/kernels/kv_q4.hpp"
 #include "strata/kernels/kv_q8.hpp"

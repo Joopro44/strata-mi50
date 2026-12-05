@@ -1,4 +1,5 @@
 // src/kernels/cuda/qsa_prompt_attn.cu - see include/strata/kernels/qsa_prompt_attn.hpp.
+#include <cuda_runtime.h>   // gfx906: hipcc, unlike nvcc, has no implicit runtime pre-include for .cu
 #include "strata/core/emulate.hpp"
 #include "strata/core/sm120_series.hpp"
 #include "strata/core/defaults_026.hpp"
