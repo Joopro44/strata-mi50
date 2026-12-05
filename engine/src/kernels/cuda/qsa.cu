@@ -43,6 +43,8 @@
 #include "strata/core/emulate.hpp"
 #include "strata/kernels/qsa.hpp"
 
+#include <cuda_runtime.h>   // the HIP compat layer: hipcc, unlike nvcc, has no implicit runtime pre-include for .cu
+
 #include "strata/kernels/f16_bits.hpp"
 #include "strata/kernels/kv_stream.hpp"
 #include "strata/kernels/rope.hpp"
