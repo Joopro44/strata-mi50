@@ -1,4 +1,5 @@
 // src/prefill/kernels.cu - see include/strata/prefill/kernels.hpp.
+#include <cuda_runtime.h>   // gfx906: hipcc, unlike nvcc, has no implicit runtime pre-include for .cu
 #include "strata/prefill/kernels.hpp"
 #include "strata/prefill/qsa_query_rows.hpp"
 #include "strata/prefill/gdn_chunk.hpp"

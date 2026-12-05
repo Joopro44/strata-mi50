@@ -5,6 +5,7 @@
 //                     one block per token and no atomics: the same bits as the host's fmaf chain, and the same bits on a
 //                     second launch (deterministic)
 // Exit 0 pass, 1 fail, 77 no CUDA device (ctest SKIP_RETURN_CODE).
+#include <cuda_runtime.h>   // gfx906: hipcc, unlike nvcc, has no implicit runtime pre-include for .cu
 #include "strata/prefill/kernels.hpp"
 
 #include <cuda_runtime.h>

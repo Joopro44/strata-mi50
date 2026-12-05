@@ -6,6 +6,7 @@
 // Every output element is checked (not a sample), the output buffers are poisoned with NaN first, and T runs through
 // 1 .. 8191 with several start positions, so a tile or row that is not written shows up.  Exit 77 when there is no GPU.
 //   qsa_nr_parity           the checks;   qsa_nr_parity --bench   and the timings at T = 2048 / 8191
+#include <cuda_runtime.h>   // gfx906: hipcc, unlike nvcc, has no implicit runtime pre-include for .cu
 #include "strata/kernels/rope_scaling.hpp"
 #include "strata/prefill/kernels.hpp"
 #include "strata/core/geometry.hpp"
